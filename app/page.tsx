@@ -26,6 +26,7 @@ interface Basket {
   total_amount: number;
   payer_handle: string | null;
   funded_by?: string | null;
+  show_retailer_links: boolean;
   boundary_mode: "everyone" | "link_only" | "approved_only";
   created_at: string;
   basket_items?: BasketItem[];
@@ -44,12 +45,22 @@ interface PrivateVault {
 const isBasketFunded = (basket: Pick<Basket, "status">) =>
   basket.status === "funded" || basket.status === "FUNDED";
 
+const isHttpUrl = (value: string) => {
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Auth states
   const [isSignUp, setIsSignUp] = useState(false);
+  const [loginMethod, setLoginMethod] = useState<"email" | "handle">("handle");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [handleInput, setHandleInput] = useState("");
@@ -81,6 +92,7 @@ export default function Home() {
   const [basketTitle, setBasketTitle] = useState("");
   const [splitMode, setSplitMode] = useState<"full" | "down_payment" | "multi_party">("full");
   const [ownerContribution, setOwnerContribution] = useState("0");
+  const [showRetailerLinks, setShowRetailerLinks] = useState(false);
   const [boundaryMode, setBoundaryMode] = useState<"everyone" | "link_only" | "approved_only">("link_only");
   const [itemTitle, setItemTitle] = useState("");
   const [itemRetailer, setItemRetailer] = useState("");
@@ -282,8 +294,19 @@ export default function Home() {
         });
         if (error) throw error;
       } else {
+        const lookupRes = await fetch("/api/auth/lookup-username", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier: email }),
+        });
+        const lookupData = await lookupRes.json();
+
+        if (!lookupRes.ok || !lookupData.email) {
+          throw new Error(lookupData.error || "Invalid login credentials.");
+        }
+
         const { error } = await supabase.auth.signInWithPassword({
-          email,
+          email: lookupData.email,
           password,
         });
         if (error) throw error;
@@ -387,6 +410,7 @@ export default function Home() {
           owner_contribution: parsedContribution,
           total_amount: totalAmount,
           boundary_mode: boundaryMode,
+          show_retailer_links: showRetailerLinks,
         })
         .select()
         .single();
@@ -409,6 +433,7 @@ export default function Home() {
       setDraftItems([]);
       setOwnerContribution("0");
       setSplitMode("full");
+      setShowRetailerLinks(false);
       await fetchUserBaskets();
       setActiveTab("my_baskets");
     } catch (err) {
@@ -417,6 +442,33 @@ export default function Home() {
     } finally {
       setCreatingBasket(false);
     }
+  };
+
+  const handleToggleRetailerLinks = async (basket: Basket) => {
+    const showRetailerLinks = !basket.show_retailer_links;
+    const { error } = await supabase
+      .from("baskets")
+      .update({ show_retailer_links: showRetailerLinks })
+      .eq("id", basket.id);
+
+    if (error) {
+      console.error("Error updating retailer link visibility:", error);
+      alert("Could not update retailer link visibility. Please try again.");
+      return;
+    }
+
+    setBaskets((currentBaskets) =>
+      currentBaskets.map((currentBasket) =>
+        currentBasket.id === basket.id
+          ? { ...currentBasket, show_retailer_links: showRetailerLinks }
+          : currentBasket
+      )
+    );
+    setSharedBasket((currentBasket) =>
+      currentBasket?.id === basket.id
+        ? { ...currentBasket, show_retailer_links: showRetailerLinks }
+        : currentBasket
+    );
   };
 
   const handleCopyShareLink = (basketId: string) => {
@@ -591,7 +643,18 @@ export default function Home() {
                 >
                   <div>
                     <p className="font-semibold text-sm">{item.title}</p>
-                    <p className="text-xs text-stone-500">{item.retailer}</p>
+                    {sharedBasket.show_retailer_links && isHttpUrl(item.product_url) ? (
+                      <a
+                        href={item.product_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-stone-500 underline"
+                      >
+                        {item.retailer}
+                      </a>
+                    ) : (
+                      <p className="text-xs text-stone-500">{item.retailer}</p>
+                    )}
                   </div>
                   <p className="font-bold text-sm">£{Number(item.price).toFixed(2)}</p>
                 </div>
@@ -780,12 +843,12 @@ export default function Home() {
                   )}
                   <div>
                     <label htmlFor="shared-auth-email" className="mb-1 block text-xs font-bold uppercase tracking-wider text-stone-600">
-                      Email Address
+                      {isSignUp ? "Email Address" : "Email Address or Trolley Handle"}
                     </label>
                     <input
                       id="shared-auth-email"
-                      type="email"
-                      autoComplete="email"
+                      type={isSignUp ? "email" : "text"}
+                      autoComplete={isSignUp ? "email" : "username"}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       required
@@ -956,7 +1019,7 @@ export default function Home() {
               {isSignUp && (
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-stone-600 mb-1">
-                    Your Trolley Handle
+                    Your Basket Handle
                   </label>
                   <div className="flex items-center border border-stone-300 rounded-xl overflow-hidden bg-[#F7F5F0]">
                     <span className="px-3 py-2.5 bg-[#23272A] text-[#F2994A] font-bold text-sm">🛒</span>
@@ -972,18 +1035,72 @@ export default function Home() {
                 </div>
               )}
 
-              <div>
+<div>
+                {!isSignUp && (
+                  <div className="grid grid-cols-2 gap-2 mb-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMethod("handle");
+                        setEmail("");
+                      }}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold uppercase tracking-wider border transition ${
+                        loginMethod === "handle"
+                          ? "bg-[#23272A] text-[#F2994A] border-[#23272A]"
+                          : "bg-[#F7F5F0] text-stone-600 border-stone-300"
+                      }`}
+                    >
+                      🛒 Basket Handle
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMethod("email");
+                        setEmail("");
+                      }}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold uppercase tracking-wider border transition ${
+                        loginMethod === "email"
+                          ? "bg-[#23272A] text-[#F2994A] border-[#23272A]"
+                          : "bg-[#F7F5F0] text-stone-600 border-stone-300"
+                      }`}
+                    >
+                      Email Address
+                    </button>
+                  </div>
+                )}
+
                 <label className="block text-xs font-bold uppercase tracking-wider text-stone-600 mb-1">
-                  Email Address
+                  {isSignUp || loginMethod === "email"
+                    ? "Email Address"
+                    : "Basket Handle"}
                 </label>
-                <input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  className="w-full px-3.5 py-2.5 border border-stone-300 rounded-xl text-sm focus:outline-none focus:border-[#23272A]"
-                />
+
+                {!isSignUp && loginMethod === "handle" ? (
+                  <div className="flex items-center border border-stone-300 rounded-xl overflow-hidden bg-[#F7F5F0]">
+                    <span className="px-3 py-2.5 bg-[#23272A] text-[#F2994A] font-bold text-sm">
+                      🛒
+                    </span>
+                    <input
+                      type="text"
+                      autoComplete="username"
+                      placeholder="nyangu"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      required
+                      className="w-full px-3 py-2.5 bg-transparent text-sm focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 border border-stone-300 rounded-xl text-sm focus:outline-none focus:border-[#23272A]"
+                  />
+                )}
               </div>
 
               <div>
@@ -1152,6 +1269,28 @@ export default function Home() {
                             </div>
                           </div>
 
+                          <label className="flex items-center justify-between gap-4 rounded-xl border border-stone-200 px-3 py-2.5 cursor-pointer">
+                            <span>
+                              <span className="block text-xs font-semibold text-[#23272A]">
+                                Show external retailer links to payer
+                              </span>
+                              <span className="block text-xs text-stone-500 mt-0.5">
+                                Off by default to protect your local store and delivery vicinity.
+                              </span>
+                            </span>
+                            <span className="relative shrink-0">
+                              <input
+                                type="checkbox"
+                                role="switch"
+                                aria-label="Show external retailer links to payer"
+                                checked={basket.show_retailer_links}
+                                onChange={() => handleToggleRetailerLinks(basket)}
+                                className="peer sr-only"
+                              />
+                              <span className="block h-6 w-11 rounded-full bg-stone-300 transition peer-checked:bg-[#F2994A] peer-focus-visible:ring-2 peer-focus-visible:ring-[#23272A] after:absolute after:left-1 after:top-1 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" />
+                            </span>
+                          </label>
+
                           {/* Item List */}
                           {basket.basket_items && basket.basket_items.length > 0 && (
                             <div className="bg-[#F7F5F0] rounded-xl p-3 space-y-2">
@@ -1275,6 +1414,28 @@ export default function Home() {
                       </div>
                     )}
                   </div>
+
+                  <label className="flex items-center justify-between gap-4 rounded-xl border border-stone-200 px-3 py-2.5 cursor-pointer">
+                    <span>
+                      <span className="block text-xs font-semibold text-[#23272A]">
+                        Show external retailer links to payer
+                      </span>
+                      <span className="block text-xs text-stone-500 mt-0.5">
+                        Off by default to protect your local store and delivery vicinity.
+                      </span>
+                    </span>
+                    <span className="relative shrink-0">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label="Show external retailer links to payer"
+                        checked={showRetailerLinks}
+                        onChange={(e) => setShowRetailerLinks(e.target.checked)}
+                        className="peer sr-only"
+                      />
+                      <span className="block h-6 w-11 rounded-full bg-stone-300 transition peer-checked:bg-[#F2994A] peer-focus-visible:ring-2 peer-focus-visible:ring-[#23272A] after:absolute after:left-1 after:top-1 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" />
+                    </span>
+                  </label>
 
                   {/* Add Items Box */}
                   <div className="bg-[#F7F5F0] p-4 rounded-xl border border-stone-200 space-y-3">
