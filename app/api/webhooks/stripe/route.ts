@@ -37,11 +37,20 @@ export async function POST(req: Request) {
         { auth: { autoRefreshToken: false, persistSession: false } }
       );
 
-      await supabase
+      const { error } = await supabase
         .from("baskets")
-        .update({ status: "FUNDED", funded_by: payerName })
+        .update({
+          status: "fulfilled",
+          fulfillment_status: "funded_awaiting_order",
+          funded_by: payerName,
+        })
         .eq("id", basketId)
-        .ilike("status", "open");
+        .in("status", ["open", "awaiting_payment", "partially_funded"]);
+
+      if (error) {
+        console.error("Failed to update paid basket from Stripe webhook:", error);
+        return NextResponse.json({ error: "Could not update paid basket" }, { status: 500 });
+      }
     }
   }
 

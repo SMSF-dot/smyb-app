@@ -61,7 +61,7 @@ interface PrivateVault {
 }
 
 const isBasketFunded = (basket: Pick<Basket, "status">) =>
-  basket.status === "funded" || basket.status === "FUNDED";
+  basket.status === "funded" || basket.status === "FUNDED" || basket.status === "fulfilled";
 
 type ConsumerStage = "wishlist" | "awaiting_payment" | "fulfilled";
 

@@ -48,7 +48,8 @@ export async function POST(req: Request) {
   const { data, error } = await supabase
     .from("baskets")
     .update({
-      status: "funded",
+      status: "fulfilled",
+      fulfillment_status: "funded_awaiting_order",
       funded_by: session.metadata?.payerName || "Guest",
     })
     .eq("id", body.basketId)
@@ -64,5 +65,5 @@ export async function POST(req: Request) {
     return Response.json({ error: "Basket not found" }, { status: 404 });
   }
 
-  return Response.json({ basketId: data.id, status: "funded" });
+  return Response.json({ basketId: data.id, status: "fulfilled" });
 }
