@@ -1476,10 +1476,22 @@ export default function Home() {
                           </label>
 
                           {(isBasketFunded(basket) || basket.status === "fulfilled") && (
-                            <div className="mt-3 p-3 rounded-xl border border-stone-200 bg-stone-50 space-y-2">
-                              <p className="text-xs font-semibold text-stone-700">
-                                Delivery Vault &amp; Fulfilment Status
-                              </p>
+                            <div className="mt-3 p-3.5 rounded-xl border border-stone-300 bg-stone-50/90 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs font-bold tracking-wide uppercase text-stone-800">
+                                  Delivery Vault &amp; Fulfilment Status
+                                </p>
+                                {(dispatchFeedback[basket.id] || basket.fulfillment_status) && (
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-900 text-xs font-bold">
+                                    {dispatchFeedback[basket.id]
+                                      ? dispatchFeedback[basket.id]
+                                      : `${basket.fulfillment_status?.replaceAll("_", " ")}${
+                                          basket.carrier_name ? ` · ${basket.carrier_name}` : ""
+                                        }`}
+                                  </span>
+                                )}
+                              </div>
+
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 <select
                                   aria-label="Fulfilment milestone"
@@ -1487,7 +1499,7 @@ export default function Home() {
                                   id={`fulfillment-status-${basket.id}`}
                                   className="text-xs rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
                                 >
-                                  <option value="funded_awaiting_order">Funded — Awaiting Order</option>
+                                  <option value="funded_awaiting_order">Funded - Awaiting Order</option>
                                   <option value="ordered_with_retailer">Ordered with Retailer</option>
                                   <option value="dispatched">Dispatched</option>
                                   <option value="delivered">Delivered</option>
@@ -1495,57 +1507,52 @@ export default function Home() {
                                 <input
                                   type="text"
                                   placeholder="Order ref (e.g. #KGC-1042)"
-                                  defaultValue={basket.order_reference ?? ""}
+                                  defaultValue=""
+                                  key={`ref-${basket.id}-${basket.order_reference ?? "empty"}`}
                                   id={`order-ref-${basket.id}`}
                                   className="text-xs rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
                                 />
                                 <input
                                   type="text"
                                   placeholder="Carrier (e.g. Royal Mail)"
-                                  defaultValue={basket.carrier_name ?? ""}
+                                  defaultValue=""
+                                  key={`carrier-${basket.id}-${basket.carrier_name ?? "empty"}`}
                                   id={`carrier-name-${basket.id}`}
                                   className="text-xs rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
                                 />
                               </div>
-                              <div className="flex items-center gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const statusEl = document.getElementById(
-                                      `fulfillment-status-${basket.id}`
-                                    ) as HTMLSelectElement | null;
-                                    const refEl = document.getElementById(
-                                      `order-ref-${basket.id}`
-                                    ) as HTMLInputElement | null;
-                                    const carrierEl = document.getElementById(
-                                      `carrier-name-${basket.id}`
-                                    ) as HTMLInputElement | null;
 
-                                    handleUpdateFulfillment(basket.id, {
-                                      fulfillment_status:
-                                        (statusEl?.value as FulfillmentStatus) ?? "funded_awaiting_order",
-                                      order_reference: refEl?.value,
-                                      carrier_name: carrierEl?.value,
-                                    });
-                                  }}
-                                  className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800"
-                                >
-                                  Save Dispatch Status
-                                </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const statusEl = document.getElementById(
+                                    `fulfillment-status-${basket.id}`
+                                  ) as HTMLSelectElement | null;
+                                  const refEl = document.getElementById(
+                                    `order-ref-${basket.id}`
+                                  ) as HTMLInputElement | null;
+                                  const carrierEl = document.getElementById(
+                                    `carrier-name-${basket.id}`
+                                  ) as HTMLInputElement | null;
 
-                                {dispatchFeedback[basket.id] ? (
-                                  <span className="text-xs font-medium text-emerald-700">
-                                    {dispatchFeedback[basket.id]}
-                                  </span>
-                                ) : (
-                                  basket.fulfillment_status && (
-                                    <span className="text-xs text-stone-500">
-                                      Current: {basket.fulfillment_status.replaceAll("_", " ")}
-                                      {basket.carrier_name ? ` · ${basket.carrier_name}` : ""}
-                                    </span>
-                                  )
-                                )}
-                              </div>
+                                  const nextStatus =
+                                    (statusEl?.value as FulfillmentStatus) ?? "funded_awaiting_order";
+                                  const nextRef = refEl?.value ?? "";
+                                  const nextCarrier = carrierEl?.value ?? "";
+
+                                  handleUpdateFulfillment(basket.id, {
+                                    fulfillment_status: nextStatus,
+                                    order_reference: nextRef,
+                                    carrier_name: nextCarrier,
+                                  });
+
+                                  if (refEl) refEl.value = "";
+                                  if (carrierEl) carrierEl.value = "";
+                                }}
+                                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800"
+                              >
+                                Save Dispatch Status
+                              </button>
                             </div>
                           )}
 
