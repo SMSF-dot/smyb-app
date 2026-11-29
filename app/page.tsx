@@ -15,6 +15,12 @@ interface BasketItem {
   is_funded: boolean;
 }
 
+type FulfillmentStatus =
+  | "funded_awaiting_order"
+  | "ordered_with_retailer"
+  | "dispatched"
+  | "delivered";
+
 interface Basket {
   id: string;
   owner_id: string;
@@ -27,6 +33,11 @@ interface Basket {
   payer_handle: string | null;
   funded_by?: string | null;
   show_retailer_links: boolean;
+  fulfillment_status?: FulfillmentStatus;
+  order_reference?: string | null;
+  carrier_name?: string | null;
+  dispatched_at?: string | null;
+  delivered_at?: string | null;
   boundary_mode: "everyone" | "link_only" | "approved_only";
   created_at: string;
   basket_items?: BasketItem[];
@@ -53,6 +64,15 @@ const isHttpUrl = (value: string) => {
     return false;
   }
 };
+
+interface FulfillmentUpdatePayload {
+  fulfillment_status: FulfillmentStatus;
+  order_reference: string | null;
+  carrier_name: string | null;
+  dispatched_at?: string;
+  delivered_at?: string;
+  status?: Basket["status"];
+}
 
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
@@ -471,6 +491,44 @@ export default function Home() {
     );
   };
 
+  const handleUpdateFulfillment = async (
+    basketId: string,
+    updates: {
+      fulfillment_status: FulfillmentStatus;
+      order_reference?: string;
+      carrier_name?: string;
+    }
+  ) => {
+    const now = new Date().toISOString();
+    const payload: FulfillmentUpdatePayload = {
+      fulfillment_status: updates.fulfillment_status,
+      order_reference: updates.order_reference?.trim() || null,
+      carrier_name: updates.carrier_name?.trim() || null,
+    };
+
+    if (updates.fulfillment_status === "dispatched") {
+      payload.dispatched_at = now;
+    }
+    if (updates.fulfillment_status === "delivered") {
+      payload.delivered_at = now;
+      payload.status = "fulfilled";
+    }
+
+    const { error } = await supabase
+      .from("baskets")
+      .update(payload)
+      .eq("id", basketId);
+
+    if (error) {
+      alert(`Failed to update delivery status: ${error.message}`);
+      return;
+    }
+
+    setBaskets((prev) =>
+      prev.map((basket) => (basket.id === basketId ? { ...basket, ...payload } : basket))
+    );
+  };
+
   const handleCopyShareLink = (basketId: string) => {
     const shareUrl = `${window.location.origin}/?basket=${basketId}`;
     navigator.clipboard.writeText(shareUrl);
@@ -633,6 +691,35 @@ export default function Home() {
                 </p>
               </div>
             </div>
+
+            {(isBasketFunded(sharedBasket) || sharedBasket.status === "fulfilled") && (
+              <div className="mb-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs text-stone-700 space-y-1">
+                <p className="font-semibold text-emerald-950">
+                  Vault Fulfilment:{" "}
+                  {sharedBasket.fulfillment_status === "delivered"
+                    ? "Delivered to Sealed Vault"
+                    : sharedBasket.fulfillment_status === "dispatched"
+                    ? "Dispatched to Sealed Vault"
+                    : sharedBasket.fulfillment_status === "ordered_with_retailer"
+                    ? "Ordered with Retailer"
+                    : "Funded — Awaiting Order"}
+                </p>
+                {sharedBasket.carrier_name && (
+                  <p>Carrier: {sharedBasket.carrier_name}</p>
+                )}
+                {(sharedBasket.delivered_at || sharedBasket.dispatched_at) && (
+                  <p className="text-stone-500">
+                    Updated:{" "}
+                    {new Date(
+                      sharedBasket.delivered_at ?? sharedBasket.dispatched_at ?? ""
+                    ).toLocaleDateString()}
+                  </p>
+                )}
+                <p className="text-stone-500">
+                  Delivery address and local store details remain hidden.
+                </p>
+              </div>
+            )}
 
             {/* Items */}
             <div className="space-y-3 mb-5">
@@ -1290,6 +1377,65 @@ export default function Home() {
                               <span className="block h-6 w-11 rounded-full bg-stone-300 transition peer-checked:bg-[#F2994A] peer-focus-visible:ring-2 peer-focus-visible:ring-[#23272A] after:absolute after:left-1 after:top-1 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" />
                             </span>
                           </label>
+
+                          {(isBasketFunded(basket) || basket.status === "fulfilled") && (
+                            <div className="mt-3 p-3 rounded-xl border border-stone-200 bg-stone-50 space-y-2">
+                              <p className="text-xs font-semibold text-stone-700">
+                                Delivery Vault &amp; Fulfilment Status
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <select
+                                  aria-label="Fulfilment milestone"
+                                  defaultValue={basket.fulfillment_status ?? "funded_awaiting_order"}
+                                  id={`fulfillment-status-${basket.id}`}
+                                  className="text-xs rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+                                >
+                                  <option value="funded_awaiting_order">Funded — Awaiting Order</option>
+                                  <option value="ordered_with_retailer">Ordered with Retailer</option>
+                                  <option value="dispatched">Dispatched</option>
+                                  <option value="delivered">Delivered</option>
+                                </select>
+                                <input
+                                  type="text"
+                                  placeholder="Order ref (e.g. #KGC-1042)"
+                                  defaultValue={basket.order_reference ?? ""}
+                                  id={`order-ref-${basket.id}`}
+                                  className="text-xs rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Carrier (e.g. Royal Mail)"
+                                  defaultValue={basket.carrier_name ?? ""}
+                                  id={`carrier-name-${basket.id}`}
+                                  className="text-xs rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const statusEl = document.getElementById(
+                                    `fulfillment-status-${basket.id}`
+                                  ) as HTMLSelectElement | null;
+                                  const refEl = document.getElementById(
+                                    `order-ref-${basket.id}`
+                                  ) as HTMLInputElement | null;
+                                  const carrierEl = document.getElementById(
+                                    `carrier-name-${basket.id}`
+                                  ) as HTMLInputElement | null;
+
+                                  handleUpdateFulfillment(basket.id, {
+                                    fulfillment_status:
+                                      (statusEl?.value as FulfillmentStatus) ?? "funded_awaiting_order",
+                                    order_reference: refEl?.value,
+                                    carrier_name: carrierEl?.value,
+                                  });
+                                }}
+                                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800"
+                              >
+                                Save Dispatch Status
+                              </button>
+                            </div>
+                          )}
 
                           {/* Item List */}
                           {basket.basket_items && basket.basket_items.length > 0 && (
