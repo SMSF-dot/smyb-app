@@ -26,7 +26,14 @@ interface Basket {
   owner_id: string;
   owner_handle: string;
   title: string;
-  status: "open" | "partially_funded" | "funded" | "FUNDED" | "fulfilled";
+  status:
+    | "wishlist"
+    | "awaiting_payment"
+    | "open"
+    | "partially_funded"
+    | "funded"
+    | "FUNDED"
+    | "fulfilled";
   split_mode: "full" | "down_payment" | "multi_party";
   owner_contribution: number;
   total_amount: number;
@@ -55,6 +62,16 @@ interface PrivateVault {
 
 const isBasketFunded = (basket: Pick<Basket, "status">) =>
   basket.status === "funded" || basket.status === "FUNDED";
+
+type ConsumerStage = "wishlist" | "awaiting_payment" | "fulfilled";
+
+const getBasketStage = (basket: Basket): ConsumerStage => {
+  if (basket.status === "wishlist") return "wishlist";
+  if (basket.status === "fulfilled" || basket.fulfillment_status === "delivered") {
+    return "fulfilled";
+  }
+  return "awaiting_payment";
+};
 
 const isHttpUrl = (value: string) => {
   try {
@@ -105,6 +122,7 @@ export default function Home() {
   // Dashboard states
   const [baskets, setBaskets] = useState<Basket[]>([]);
   const [activeTab, setActiveTab] = useState<"my_baskets" | "create" | "vault" | "shared_view">("my_baskets");
+  const [basketStage, setBasketStage] = useState<ConsumerStage>("awaiting_payment");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [dispatchFeedback, setDispatchFeedback] = useState<Record<string, string>>({});
 
@@ -503,6 +521,86 @@ export default function Home() {
     setItemPrice("");
   };
 
+  const handleSaveToWishList = async () => {
+    if (!user || !itemTitle.trim() || !itemPrice) return;
+    const parsedPrice = parseFloat(itemPrice);
+    if (isNaN(parsedPrice) || parsedPrice <= 0) return;
+
+    const wishTitle = itemTitle.trim();
+    const retailer = itemRetailer.trim() || "Online Store";
+    const productUrl = itemUrl.trim() || "https://example.com";
+
+    try {
+      const { data: newBasket, error: basketError } = await supabase
+        .from("baskets")
+        .insert({
+          owner_id: user.id,
+          owner_handle: userHandle,
+          title: wishTitle,
+          status: "wishlist",
+          split_mode: "full",
+          owner_contribution: 0,
+          total_amount: parsedPrice,
+          boundary_mode: "link_only",
+          show_retailer_links: false,
+        })
+        .select()
+        .single();
+
+      if (basketError || !newBasket) throw basketError;
+
+      const { error: itemError } = await supabase.from("basket_items").insert({
+        basket_id: newBasket.id,
+        title: wishTitle,
+        retailer,
+        product_url: productUrl,
+        price: parsedPrice,
+        quantity: 1,
+      });
+      if (itemError) throw itemError;
+
+      setItemTitle("");
+      setItemRetailer("");
+      setItemUrl("");
+      setItemPrice("");
+      await fetchUserBaskets();
+      setBasketStage("wishlist");
+    } catch (err) {
+      console.error("Error saving wish list item:", err);
+      alert("Could not save this item to your Wish List.");
+    }
+  };
+
+  const handleMoveWishToBasket = (basket: Basket) => {
+    const item = basket.basket_items?.[0];
+    const title = item?.title ?? basket.title;
+    const retailer = item?.retailer ?? "";
+    const productUrl = item?.product_url ?? "";
+    const price = item?.price ?? basket.total_amount;
+
+    setBasketTitle(title);
+    setItemTitle(title);
+    setItemRetailer(retailer);
+    setItemUrl(productUrl === "https://example.com" ? "" : productUrl);
+    setItemPrice(Number(price).toFixed(2));
+    setDraftItems([
+      {
+        title,
+        retailer: retailer || "Online Store",
+        product_url: productUrl || "https://example.com",
+        price: Number(price),
+        quantity: 1,
+      },
+    ]);
+    setActiveTab("create");
+    setTimeout(() => {
+      document.getElementById("basket-setup-form")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 0);
+  };
+
   const handleCreateBasket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !basketTitle.trim() || draftItems.length === 0) return;
@@ -626,9 +724,37 @@ export default function Home() {
     }));
   };
 
-  const handleCopyShareLink = (basketId: string) => {
+  const handleCopyShareLink = async (basketId: string) => {
     const shareUrl = `${window.location.origin}/?basket=${basketId}`;
-    navigator.clipboard.writeText(shareUrl);
+    await navigator.clipboard.writeText(shareUrl);
+
+    const basket = baskets.find((item) => item.id === basketId);
+    if (
+      basket &&
+      basket.status !== "wishlist" &&
+      basket.status !== "funded" &&
+      basket.status !== "FUNDED" &&
+      basket.status !== "fulfilled"
+    ) {
+      const { error } = await supabase
+        .from("baskets")
+        .update({ status: "awaiting_payment" })
+        .eq("id", basketId);
+
+      if (error) {
+        console.error("Error marking basket as awaiting payment:", error);
+      } else {
+        setBaskets((prev) =>
+          prev.map((item) =>
+            item.id === basketId ? { ...item, status: "awaiting_payment" } : item
+          )
+        );
+        setSharedBasket((current) =>
+          current?.id === basketId ? { ...current, status: "awaiting_payment" } : current
+        );
+      }
+    }
+
     setCopiedId(basketId);
     setTimeout(() => setCopiedId(null), 2500);
   };
@@ -1394,23 +1520,68 @@ export default function Home() {
                     </div>
                   )}
 
-                  {baskets.length === 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        ["wishlist", "Wish List"],
+                        ["awaiting_payment", "Awaiting Payment"],
+                        ["fulfilled", "Fulfilled Baskets"],
+                      ] as [ConsumerStage, string][]
+                    ).map(([stage, label]) => {
+                      const count = baskets.filter((basket) => getBasketStage(basket) === stage).length;
+                      return (
+                        <button
+                          key={stage}
+                          type="button"
+                          onClick={() => setBasketStage(stage)}
+                          className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                            basketStage === stage
+                              ? "bg-[#23272A] text-white"
+                              : "bg-white border border-stone-200 text-stone-600"
+                          }`}
+                        >
+                          {label} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="border-b border-stone-200 pb-2">
+                    <h2 className="text-sm font-bold uppercase tracking-wide text-stone-800">
+                      {basketStage === "wishlist"
+                        ? "Wish List"
+                        : basketStage === "awaiting_payment"
+                        ? "Awaiting Payment"
+                        : "Fulfilled Baskets"}
+                    </h2>
+                  </div>
+
+                  {baskets.filter((basket) => getBasketStage(basket) === basketStage).length === 0 ? (
                     <div className="bg-white border border-stone-200 rounded-2xl p-10 text-center">
                       <p className="text-3xl mb-2">🛒</p>
-                      <h2 className="text-lg font-bold">No baskets yet</h2>
+                      <h2 className="text-lg font-bold">
+                        {basketStage === "wishlist"
+                          ? "No saved wish list items"
+                          : basketStage === "awaiting_payment"
+                          ? "No baskets awaiting payment"
+                          : "No fulfilled baskets"}
+                      </h2>
                       <p className="text-sm text-stone-500 max-w-md mx-auto mt-1 mb-5">
-                        Create your first persistent basket by pasting item links from any online store. Your delivery
-                        address stays sealed when you share it.
+                        {basketStage === "wishlist"
+                          ? "Save an item or product link before it moves into a basket."
+                          : basketStage === "awaiting_payment"
+                          ? "Create or share a basket to start an awaiting-payment stage."
+                          : "Funded baskets appear here once they are fulfilled or delivered."}
                       </p>
                       <button
                         onClick={() => setActiveTab("create")}
                         className="bg-[#F2994A] hover:bg-[#e08636] text-[#23272A] font-bold px-5 py-2.5 rounded-xl text-sm cursor-pointer"
                       >
-                        Create Your First Basket
+                        {basketStage === "wishlist" ? "Add a Wish List Item" : "Create a Basket"}
                       </button>
                     </div>
                   ) : (
-                    baskets.map((basket) => {
+                    baskets.filter((basket) => getBasketStage(basket) === basketStage).map((basket) => {
                       const remaining = Number(basket.total_amount) - Number(basket.owner_contribution);
                       const fundedBy = basket.funded_by?.trim();
                       const fundingDisplayName =
@@ -1426,14 +1597,18 @@ export default function Home() {
                                 <h3 className="font-bold text-lg">{basket.title}</h3>
                                 <span
                                   className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase ${
-                                    isBasketFunded(basket)
+                                    basket.status === "wishlist"
+                                      ? "bg-[#FFF0DC] text-[#9A5A1E]"
+                                      : isBasketFunded(basket)
                                       ? "bg-emerald-100 text-emerald-800"
                                       : basket.status === "partially_funded"
                                       ? "bg-amber-100 text-amber-800"
                                       : "bg-stone-100 text-stone-700"
                                   }`}
                                 >
-                                  {basket.status.replace("_", " ")}
+                                  {basket.status === "wishlist"
+                                    ? "saved item"
+                                    : basket.status.replace("_", " ")}
                                 </span>
                               </div>
                               <p className="text-xs text-stone-500 mt-0.5">
@@ -1446,7 +1621,9 @@ export default function Home() {
                             <div className="text-right">
                               <p className="text-xs text-stone-500">Total: £{Number(basket.total_amount).toFixed(2)}</p>
                               <p className="font-bold text-base text-[#23272A]">
-                                {isBasketFunded(basket)
+                                {basket.status === "wishlist"
+                                  ? "Saved privately"
+                                  : isBasketFunded(basket)
                                   ? `Funded by 🛒${fundingDisplayName}`
                                   : `Requesting: £${remaining.toFixed(2)}`}
                               </p>
@@ -1573,22 +1750,36 @@ export default function Home() {
 
                           {/* Share & Preview Controls */}
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
-                            <button
-                              onClick={() => handleCopyShareLink(basket.id)}
-                              className="bg-[#23272A] hover:bg-stone-800 text-[#F7F5F0] text-xs font-bold px-4 py-2 rounded-lg cursor-pointer"
-                            >
-                              {copiedId === basket.id ? "✓ Private Link Copied!" : "Copy Shareable Basket Link"}
-                            </button>
+                            {basket.status === "wishlist" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleMoveWishToBasket(basket)}
+                                className="bg-[#F2994A] hover:bg-[#e08636] text-[#23272A] text-xs font-bold px-4 py-2 rounded-lg cursor-pointer"
+                              >
+                                Move to Basket
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyShareLink(basket.id)}
+                                  className="bg-[#23272A] hover:bg-stone-800 text-[#F7F5F0] text-xs font-bold px-4 py-2 rounded-lg cursor-pointer"
+                                >
+                                  {copiedId === basket.id ? "✓ Private Link Copied!" : "Copy Shareable Basket Link"}
+                                </button>
 
-                            <button
-                              onClick={() => {
-                                setSharedBasket(basket);
-                                setActiveTab("shared_view");
-                              }}
-                              className="text-xs font-semibold text-[#23272A] hover:underline cursor-pointer"
-                            >
-                              Preview Payer Screen →
-                            </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSharedBasket(basket);
+                                    setActiveTab("shared_view");
+                                  }}
+                                  className="text-xs font-semibold text-[#23272A] hover:underline cursor-pointer"
+                                >
+                                  Preview Payer Screen →
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -1600,6 +1791,7 @@ export default function Home() {
               {/* TAB 2: CREATE NEW BASKET */}
               {activeTab === "create" && (
                 <form
+                  id="basket-setup-form"
                   onSubmit={handleCreateBasket}
                   className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-5"
                 >
@@ -1757,6 +1949,14 @@ export default function Home() {
                         </button>
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSaveToWishList}
+                      className="text-xs font-bold px-3 py-2 rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 cursor-pointer"
+                    >
+                      ☆ Save Directly to Wish List
+                    </button>
 
                     {draftItems.length > 0 && (
                       <div className="pt-2 space-y-2">
