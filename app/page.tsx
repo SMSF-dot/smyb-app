@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../utils/supabase";
 import type { User } from "@supabase/supabase-js";
 
@@ -65,6 +65,18 @@ const isHttpUrl = (value: string) => {
   }
 };
 
+function isLinkAutofillResult(
+  value: unknown
+): value is { store?: string; title?: string; price?: number | null } {
+  if (typeof value !== "object" || value === null) return false;
+  const result = value as Record<string, unknown>;
+  return (
+    (result.store === undefined || typeof result.store === "string") &&
+    (result.title === undefined || typeof result.title === "string") &&
+    (result.price === undefined || result.price === null || typeof result.price === "number")
+  );
+}
+
 interface FulfillmentUpdatePayload {
   fulfillment_status: FulfillmentStatus;
   order_reference: string | null;
@@ -118,6 +130,10 @@ export default function Home() {
   const [itemRetailer, setItemRetailer] = useState("");
   const [itemUrl, setItemUrl] = useState("");
   const [itemPrice, setItemPrice] = useState("");
+  const itemFieldsRef = useRef({ title: "", retailer: "", price: "" });
+  const autoFilledFieldsRef = useRef({ title: "", retailer: "", price: "" });
+  const autofillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autofillControllerRef = useRef<AbortController | null>(null);
   const [draftItems, setDraftItems] = useState<
     { title: string; retailer: string; product_url: string; price: number; quantity: number }[]
   >([]);
@@ -131,6 +147,14 @@ export default function Home() {
   const [guestEmail, setGuestEmail] = useState("");
   const [guestFundingError, setGuestFundingError] = useState<string | null>(null);
   const [guestReceiptNotice, setGuestReceiptNotice] = useState<string | null>(null);
+
+  useEffect(
+    () => () => {
+      if (autofillTimerRef.current) clearTimeout(autofillTimerRef.current);
+      autofillControllerRef.current?.abort();
+    },
+    []
+  );
 
   const fetchSingleBasket = useCallback(async (basketId: string) => {
     const { data, error } = await supabase
@@ -388,10 +412,78 @@ export default function Home() {
     await supabase.auth.signOut();
   };
 
+  const handleLinkAutofill = (rawUrl: string) => {
+    setItemUrl(rawUrl);
+
+    if (itemFieldsRef.current.title === autoFilledFieldsRef.current.title) {
+      itemFieldsRef.current.title = "";
+      setItemTitle("");
+    }
+    if (itemFieldsRef.current.retailer === autoFilledFieldsRef.current.retailer) {
+      itemFieldsRef.current.retailer = "";
+      setItemRetailer("");
+    }
+    if (itemFieldsRef.current.price === autoFilledFieldsRef.current.price) {
+      itemFieldsRef.current.price = "";
+      setItemPrice("");
+    }
+    autoFilledFieldsRef.current = { title: "", retailer: "", price: "" };
+
+    if (autofillTimerRef.current) clearTimeout(autofillTimerRef.current);
+    autofillControllerRef.current?.abort();
+    autofillControllerRef.current = null;
+
+    const trimmed = rawUrl.trim();
+    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return;
+
+    autofillTimerRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      autofillControllerRef.current = controller;
+
+      try {
+        const res = await fetch("/api/unfurl", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: trimmed }),
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+
+        const result: unknown = await res.json();
+        if (!isLinkAutofillResult(result) || controller.signal.aborted) return;
+
+        if (result.store && !itemFieldsRef.current.retailer) {
+          itemFieldsRef.current.retailer = result.store;
+          autoFilledFieldsRef.current.retailer = result.store;
+          setItemRetailer(result.store);
+        }
+        if (result.title && !itemFieldsRef.current.title) {
+          itemFieldsRef.current.title = result.title;
+          autoFilledFieldsRef.current.title = result.title;
+          setItemTitle(result.title);
+        }
+        if (typeof result.price === "number" && Number.isFinite(result.price) && !itemFieldsRef.current.price) {
+          const price = String(result.price);
+          itemFieldsRef.current.price = price;
+          autoFilledFieldsRef.current.price = price;
+          setItemPrice(price);
+        }
+      } catch {
+        // Keep the fields editable when a storefront blocks metadata lookup.
+      }
+    }, 350);
+  };
+
   const handleAddDraftItem = () => {
     if (!itemTitle.trim() || !itemPrice) return;
     const parsedPrice = parseFloat(itemPrice);
     if (isNaN(parsedPrice) || parsedPrice <= 0) return;
+
+    if (autofillTimerRef.current) clearTimeout(autofillTimerRef.current);
+    autofillControllerRef.current?.abort();
+    autofillControllerRef.current = null;
+    itemFieldsRef.current = { title: "", retailer: "", price: "" };
+    autoFilledFieldsRef.current = { title: "", retailer: "", price: "" };
 
     setDraftItems([
       ...draftItems,
@@ -1591,21 +1683,29 @@ export default function Home() {
                         type="text"
                         placeholder="Item name (e.g. Lenovo IdeaPad)"
                         value={itemTitle}
-                        onChange={(e) => setItemTitle(e.target.value)}
+                        onChange={(e) => {
+                          itemFieldsRef.current.title = e.target.value;
+                          autoFilledFieldsRef.current.title = "";
+                          setItemTitle(e.target.value);
+                        }}
                         className="px-3 py-2 bg-white border border-stone-300 rounded-lg text-sm"
                       />
                       <input
                         type="text"
                         placeholder="Retailer (e.g. Currys, ASOS)"
                         value={itemRetailer}
-                        onChange={(e) => setItemRetailer(e.target.value)}
+                        onChange={(e) => {
+                          itemFieldsRef.current.retailer = e.target.value;
+                          autoFilledFieldsRef.current.retailer = "";
+                          setItemRetailer(e.target.value);
+                        }}
                         className="px-3 py-2 bg-white border border-stone-300 rounded-lg text-sm"
                       />
                       <input
                         type="url"
                         placeholder="Product URL (https://...)"
                         value={itemUrl}
-                        onChange={(e) => setItemUrl(e.target.value)}
+                        onChange={(e) => handleLinkAutofill(e.target.value)}
                         className="px-3 py-2 bg-white border border-stone-300 rounded-lg text-sm"
                       />
                       <div className="flex gap-2">
@@ -1614,7 +1714,11 @@ export default function Home() {
                           step="0.01"
                           placeholder="Price (£)"
                           value={itemPrice}
-                          onChange={(e) => setItemPrice(e.target.value)}
+                          onChange={(e) => {
+                            itemFieldsRef.current.price = e.target.value;
+                            autoFilledFieldsRef.current.price = "";
+                            setItemPrice(e.target.value);
+                          }}
                           className="w-full px-3 py-2 bg-white border border-stone-300 rounded-lg text-sm"
                         />
                         <button
