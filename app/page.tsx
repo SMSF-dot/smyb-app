@@ -106,6 +106,7 @@ export default function Home() {
   const [baskets, setBaskets] = useState<Basket[]>([]);
   const [activeTab, setActiveTab] = useState<"my_baskets" | "create" | "vault" | "shared_view">("my_baskets");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [dispatchFeedback, setDispatchFeedback] = useState<Record<string, string>>({});
 
   // Delivery Vault states
   const [vault, setVault] = useState<PrivateVault>({
@@ -619,6 +620,10 @@ export default function Home() {
     setBaskets((prev) =>
       prev.map((basket) => (basket.id === basketId ? { ...basket, ...payload } : basket))
     );
+    setDispatchFeedback((prev) => ({
+      ...prev,
+      [basketId]: "Dispatch status saved",
+    }));
   };
 
   const handleCopyShareLink = (basketId: string) => {
@@ -1502,30 +1507,45 @@ export default function Home() {
                                   className="text-xs rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
                                 />
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const statusEl = document.getElementById(
-                                    `fulfillment-status-${basket.id}`
-                                  ) as HTMLSelectElement | null;
-                                  const refEl = document.getElementById(
-                                    `order-ref-${basket.id}`
-                                  ) as HTMLInputElement | null;
-                                  const carrierEl = document.getElementById(
-                                    `carrier-name-${basket.id}`
-                                  ) as HTMLInputElement | null;
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const statusEl = document.getElementById(
+                                      `fulfillment-status-${basket.id}`
+                                    ) as HTMLSelectElement | null;
+                                    const refEl = document.getElementById(
+                                      `order-ref-${basket.id}`
+                                    ) as HTMLInputElement | null;
+                                    const carrierEl = document.getElementById(
+                                      `carrier-name-${basket.id}`
+                                    ) as HTMLInputElement | null;
 
-                                  handleUpdateFulfillment(basket.id, {
-                                    fulfillment_status:
-                                      (statusEl?.value as FulfillmentStatus) ?? "funded_awaiting_order",
-                                    order_reference: refEl?.value,
-                                    carrier_name: carrierEl?.value,
-                                  });
-                                }}
-                                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800"
-                              >
-                                Save Dispatch Status
-                              </button>
+                                    handleUpdateFulfillment(basket.id, {
+                                      fulfillment_status:
+                                        (statusEl?.value as FulfillmentStatus) ?? "funded_awaiting_order",
+                                      order_reference: refEl?.value,
+                                      carrier_name: carrierEl?.value,
+                                    });
+                                  }}
+                                  className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800"
+                                >
+                                  Save Dispatch Status
+                                </button>
+
+                                {dispatchFeedback[basket.id] ? (
+                                  <span className="text-xs font-medium text-emerald-700">
+                                    {dispatchFeedback[basket.id]}
+                                  </span>
+                                ) : (
+                                  basket.fulfillment_status && (
+                                    <span className="text-xs text-stone-500">
+                                      Current: {basket.fulfillment_status.replaceAll("_", " ")}
+                                      {basket.carrier_name ? ` · ${basket.carrier_name}` : ""}
+                                    </span>
+                                  )
+                                )}
+                              </div>
                             </div>
                           )}
 
