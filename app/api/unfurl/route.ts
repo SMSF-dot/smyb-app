@@ -4,7 +4,6 @@ import * as http from "node:http";
 import * as https from "node:https";
 import { NextResponse } from "next/server";
 
-export const runtime = "nodejs";
 
 const REQUEST_TIMEOUT_MS = 4000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
